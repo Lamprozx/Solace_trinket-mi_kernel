@@ -19,7 +19,7 @@ export TMPDIR=/data/tmp
 
 - [x] Cek host: `pwd`, `df -h`, `free -h`, `nproc`, `uname -a` — disk `/data` 16 G avail, RAM 7.8 G, 4 vCPU.
 - [x] Cek toolchain: `git --version`, `gcc --version`, `make --version`, `python3 --version`, `bc --version` — ada.
-- [ ] Cek toolchain LLVM: `clang --version`, `ld.lld --version`, `llvm-nm --version` — **GAGAL: tidak terpasang**.
+- [x] Cek toolchain LLVM: `clang --version`, `ld.lld --version`, `llvm-nm --version` — **SELESAI 2026-12-21**: `/usr/lib/llvm-19/bin`, semua 19.1.7.
 - [x] Cek auth: `git config --list --show-origin`, `gh auth status`, `ls -la ~/.ssh` — **tidak siap push**.
 - [x] Clone repo: `git clone https://github.com/Lamprozx/Solace_trinket-mi_kernel.git` → 2.9 G.
 - [x] `git checkout Experiment` + `git branch --show-current` → `Experiment`.
@@ -29,28 +29,21 @@ export TMPDIR=/data/tmp
 - [x] Tulis `AGENTS.md` di root repo (repo belum punya; salinan identik dari instruksi proyek, `md5 fe9ca1a3cb08fa0f3654dad9ed23d19a`).
 - [x] Audit tahap 2 selesai (lihat `decision.md` §1).
 - [x] Tulis `decision.md`, `do.md`, `do-not.md`.
-- [ ] Commit + push dokumen (Tahap 4).
+- [ ] Commit + push dokumen (Tahap 4). — commit dokumen lokal `d35efce6fbe1` sudah ada (amended, author `Lamprozx`), **push GAGAL: HTTP 403 permission denied** (token GitHub tidak punya izin tulis).
 
 ---
 
 ## PRASYARAT BLOKER (harus selesai sebelum Commit 1)
 
-- [ ] **Toolchain LLVM terpasang.** Verifikasi:
+- [x] **Toolchain LLVM terpasang.** Verifikasi:
   ```bash
   clang --version && ld.lld --version && llvm-nm --version && llvm-ar --version
   ```
-  *Pass criteria:* keempat perintah exit 0 dan versi tercetak.
-- [ ] **Identitas git diset:**
-  ```bash
-  git config user.name  "<nama>"; git config user.email "<email>"
-  git config --get user.name; git config --get user.email
-  ```
-- [ ] **Auth push siap** (salah satu): `gh auth login` **atau** SSH key di `~/.ssh` + `git remote -v` memakai SSH. Uji tanpa push:
-  ```bash
-  git ls-remote --heads origin >/dev/null && echo READ_OK
-  ```
-  *Pass criteria:* `READ_OK`. (READ_OK belum membuktikan hak tulis — push pertama di Tahap 4 adalah uji sebenarnya.)
-- [ ] **Ruang `/tmp` cukup** atau path referensi dipindah ke `/data/home/kernel/upstream/`.
+  *Bukti 2026-12-21:* `clang 19.1.7`, `ld.lld 19.1.7`, `llvm-nm`/`llvm-ar`/`llvm-objcopy`/`llvm-strip`/`llvm-readelf` 19.1.7 → exit 0. Konfirmasi: ada `source /data/toolchains/env.sh` (menambah `/usr/lib/llvm-19/bin` ke `PATH`) di setiap shell baru.
+- [x] **Dependensi build:** `bison 3.8.2`, `flex 2.6.4`, `libelf-dev`, `cpio`, `zstd`, `lz4`, `device-tree-compiler 1.7.2`, `rsync`, `ccache`, `kmod`; `sudo apt-get clean` sudah dijalankan.
+- [x] **Identitas git diset:** `user.name = Lamprozx`, `user.email = 190228883+Lamprozx@users.noreply.github.com` (via `gh api users/Lamprozx`). Commit `d35efce6fbe1` di-amend dengan `--reset-author`.
+- [ ] **Auth push siap.** `gh auth status` = login `Lamprozx` (HTTPS), `git ls-remote` OK (READ_OK), tetapi `git push -u origin Experiment` = **HTTP 403 "Permission to Lamprozx/... denied"** → token belum punya `Contents: Read and write`. **Bloker: butuh token baru/refresh scope dari pengguna.**
+- [x] **Ruang `/tmp` cukup** — upstream dipindah ke `/data/upstream/`, `TMPDIR=/data/tmp`, build `O=/data/kout`. `/tmp` kosong (44 K terpakai).
 
 ---
 
@@ -93,6 +86,17 @@ Commit:
 ```
 nomount: backport v2.4.0
 ```
+
+### Hasil nyata Commit 1 (2026-12-21) `[FAKTA DARI OUTPUT]`
+- [x] Sumber: `/data/upstream/nomount-upstream/kernel/src/` (tag `v2.4.0`, commit `950d2ca`, 2026-12-17). Empat file disalin utuh.
+- [x] `git status --short` sebelum commit = **hanya** `M fs/nomount/{Kconfig,Makefile,nomount.c,nomount.h}`; tidak ada file lain.
+- [x] `select KEYS` ada (`fs/nomount/Kconfig:6`); `NM_HAS_XATTR__GET` (:24) dan `NM_HAS_GETATTR_REQUEST_MASK` (:29) ada di Makefile; `NOMOUNT_BASE_VERSION "24"` (`nomount.h:25`).
+- [x] Tidak ada hook manual: `grep -rn -E 'nomount_|nm_' fs/{namei,stat,readdir,open}.c` → exit 1 (kosong). `fs/Makefile:146` dan `fs/Kconfig:324` tetap utuh.
+- [x] Merge config: `cfg_exit=0`. `/data/kout/.config` → `CONFIG_NOMOUNT=y`, `CONFIG_KEYS=y`, `CONFIG_KSU_NEXT=y`, `CONFIG_KSU_SUSFS=y`, `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y`, `CONFIG_LTO/THINLTO/LTO_CLANG=y`, `CFI_CLANG` & `SHADOW_CALL_STACK` **off**.
+- [x] Compile: `make ... fs/nomount/nomount.o` → `exit=0`, `error:` = 0 baris, `warning:` = **0** baris, objek 112120 byte, target triple `aarch64-unknown-linux-gnu`. Log: `/data/tmp/commit1_nomount.log`.
+- Catatan: karena `CONFIG_LTO_CLANG=y`, `nomount.o` berupa LLVM bitcode (codegen di tahap link). `llvm-nm --defined-only` = 95 simbol, `nm_*` = **86** (angka ini dipakai di Commit 3).
+- [x] Commit: `effe010d3290 nomount: backport v2.4.0` (4 file, +1668/−1030).
+- [ ] Push: **GAGAL 403** (lihat prasyarat bloker).
 
 ---
 

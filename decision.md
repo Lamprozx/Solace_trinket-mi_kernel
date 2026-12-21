@@ -143,12 +143,12 @@ Bukti: `CONFIG_KEYS=y` sudah ada di defconfig, tetapi `Kconfig` lokal belum meny
 
 | Tahap | Status | Commit | Hasil uji |
 | :--- | :--- | :--- | :--- |
-| Tahap 0 — Env, clone, upstream, audit | **SELESAI (audit statis)** | — | toolchain LLVM hilang; auth push belum ada |
-| Commit 1 — `nomount: backport v2.4.0` | belum mulai | — | butuh clang |
+| Tahap 0 — Env, clone, upstream, audit | **SELESAI** | `d35efce6fbe1` | toolchain + identitas OK; push **gagal 403** |
+| Commit 1 — `nomount: backport v2.4.0` | **SELESAI (compile bersih)** | `effe010d3290` | `nomount.o` exit 0, 0 error, 0 warning, aarch64 |
 | Commit 2 — `susfs: sync 2.4.0 + compile-time symbol hide` | belum mulai | — | butuh clang + host-gcc untuk `scripts/kallsyms.c` |
 | Full build resmi + audit `.tmp_kallsyms2.S` | belum mulai | — | butuh clang/lld + ±? GB disk |
 | Commit 3 — `kallsyms: hide initcall/nomount/leaks` | belum mulai | — | butuh full build |
-| Commit dokumen ini | dijalankan di Tahap 4 sesi ini | lihat `git log -1` | — |
+| Commit dokumen ini | Tahap 4 sesi 2026-12-21 | `d35efce6fbe1` | push tertunda |
 
 ---
 
@@ -169,10 +169,22 @@ Bukti: `CONFIG_KEYS=y` sudah ada di defconfig, tetapi `Kconfig` lokal belum meny
 
 **[SELESAI] Izin `sudo`.** Pengguna menyetujui pemasangan toolchain. Terpakai ±97 M di `/usr/lib/llvm-19`; `apt-get clean` sudah dijalankan.
 
+**[BLOKER] Push ditolak 403.** `git push -u origin Experiment` → `remote: Permission to Lamprozx/Solace_trinket-mi_kernel.git denied to Lamprozx.` + `fatal: ... error: 403`. `gh api repos/Lamprozx/Solace_trinket-mi_kernel` mengembalikan `permissions.push = true`, jadi repo mengizinkan; yang kurang adalah izin pada token (fine-grained PAT `github_pat_*` tanpa `Contents: Read and write`). `git ls-remote` (baca) berhasil. Butuh token baru / refresh izin dari pengguna.
+
 **[ASUMSI / PERLU CEK] Nomount lokal "v23" mungkin sudah dimodifikasi khusus 4.14 oleh pemilik repo.** Belum bisa dibuktikan tanpa compile. `Makefile` lokal juga belum punya deteksi `NM_HAS_GETATTR_REQUEST_MASK` yang ada di upstream — wajib masuk saat backport.
 
 ---
 
 ## 5. Pointer Sesi Berikutnya
 
-Setelah pengguna menyetujui: pasang toolchain LLVM (atau konfirmasi cara compile), lalu mulai **Commit 1** — ganti `fs/nomount/{nomount.c,nomount.h,Kconfig,Makefile}` dengan isi `v2.4.0` dari `/data/upstream/nomount-upstream/kernel/src/`, lalu verifikasi `fs/nomount/nomount.o` compile dengan `CONFIG_NOMOUNT=y CONFIG_KEYS=y`.
+Commit 1 selesai secara lokal (`effe010d3290`). Langkah berikut: (1) selesaikan izin tulis token GitHub lalu push `d35efce6fbe1` + `effe010d3290` ke `Experiment`; (2) mulai **Commit 2** sesuai `do.md` (7 file target), termasuk host-test `scripts/kallsyms.c` dengan `gcc`.
+
+### 5.1 Hasil Commit 1 `[FAKTA DARI OUTPUT]`
+- Sumber `fs/nomount/*`: `/data/upstream/nomount-upstream/kernel/src/` tag `v2.4.0` (`950d2ca`, 2026-12-17), disalin utuh 4 file.
+- `git status` sebelum commit hanya memuat 4 file `fs/nomount/*`.
+- `NOMOUNT_BASE_VERSION "24"`; `select KEYS` ada; `NM_HAS_XATTR__GET` + `NM_HAS_GETATTR_REQUEST_MASK` ada.
+- Tidak ada hook manual di `fs/{namei,stat,readdir,open}.c` (grep exit 1).
+- Merge config `vendor/trinket-perf_defconfig + vendor/xiaomi-trinket.config + vendor/ginkgo.config + ksu.config` → `cfg_exit=0`; `NOMOUNT=y`, `KEYS=y`, `KSU_NEXT=y`, `KSU_SUSFS=y`, `HIDE_KSU_SUSFS_SYMBOLS=y`, LTO/THINLTO/LTO_CLANG=y, CFI_CLANG & SHADOW_CALL_STACK off.
+- `make fs/nomount/nomount.o` (LLVM 19, `O=/data/kout`) → `exit=0`, 0 error, **0 warning**; objek 112120 B, triple `aarch64-unknown-linux-gnu`; 95 simbol defined, 86 di antaranya `nm_*`.
+- `nomount.o` berupa LLVM bitcode karena LTO; codegen penuh terjadi saat link (full build).
+- Commit `effe010d3290` (4 file, +1668/−1030).
