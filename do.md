@@ -1,0 +1,247 @@
+# do.md — SOP Eksekusi & Checklist Presisi
+
+Aturan centang: `[x]` **hanya** jika ada output terminal sebagai bukti. Tanpa bukti = tetap `[ ]`.
+Semua perintah dijalankan dari root repo: `/data/home/kernel/Solace_trinket-mi_kernel`.
+Log panjang selalu ke `/data/tmp/*.log` (bukan `/tmp`: tmpfs hanya 985 M).
+Build selalu out-of-tree di `/data/kout` agar working tree repo tetap bersih.
+
+Variabel kerja (export di setiap shell baru):
+```bash
+export KDIR=/data/home/kernel/Solace_trinket-mi_kernel
+export FRAGS="vendor/xiaomi-trinket.config vendor/ginkgo.config ksu.config"
+export ODIR=/data/kout
+export TMPDIR=/data/tmp
+```
+
+---
+
+## TAHAP 0 — Bootstrap, Clone, Audit, Dokumen
+
+- [x] Cek host: `pwd`, `df -h`, `free -h`, `nproc`, `uname -a` — disk `/data` 16 G avail, RAM 7.8 G, 4 vCPU.
+- [x] Cek toolchain: `git --version`, `gcc --version`, `make --version`, `python3 --version`, `bc --version` — ada.
+- [ ] Cek toolchain LLVM: `clang --version`, `ld.lld --version`, `llvm-nm --version` — **GAGAL: tidak terpasang**.
+- [x] Cek auth: `git config --list --show-origin`, `gh auth status`, `ls -la ~/.ssh` — **tidak siap push**.
+- [x] Clone repo: `git clone https://github.com/Lamprozx/Solace_trinket-mi_kernel.git` → 2.9 G.
+- [x] `git checkout Experiment` + `git branch --show-current` → `Experiment`.
+- [x] `git ls-remote --heads origin` → ketiga branch = `6fc28c0`.
+- [x] Clone upstream NoMount: `git clone --depth 1 --branch v2.4.0 https://github.com/maxsteeel/nomount.git /data/upstream/nomount-upstream` → tag `v2.4.0`.
+- [x] Clone upstream SuSFS: `git clone --branch gki-android12-5.10 https://gitlab.com/simonpunk/susfs4ksu.git /data/upstream/susfs-upstream` → HEAD `6f9968f2`.
+- [x] Tulis `AGENTS.md` di root repo (repo belum punya; salinan identik dari instruksi proyek, `md5 fe9ca1a3cb08fa0f3654dad9ed23d19a`).
+- [x] Audit tahap 2 selesai (lihat `decision.md` §1).
+- [x] Tulis `decision.md`, `do.md`, `do-not.md`.
+- [ ] Commit + push dokumen (Tahap 4).
+
+---
+
+## PRASYARAT BLOKER (harus selesai sebelum Commit 1)
+
+- [ ] **Toolchain LLVM terpasang.** Verifikasi:
+  ```bash
+  clang --version && ld.lld --version && llvm-nm --version && llvm-ar --version
+  ```
+  *Pass criteria:* keempat perintah exit 0 dan versi tercetak.
+- [ ] **Identitas git diset:**
+  ```bash
+  git config user.name  "<nama>"; git config user.email "<email>"
+  git config --get user.name; git config --get user.email
+  ```
+- [ ] **Auth push siap** (salah satu): `gh auth login` **atau** SSH key di `~/.ssh` + `git remote -v` memakai SSH. Uji tanpa push:
+  ```bash
+  git ls-remote --heads origin >/dev/null && echo READ_OK
+  ```
+  *Pass criteria:* `READ_OK`. (READ_OK belum membuktikan hak tulis — push pertama di Tahap 4 adalah uji sebenarnya.)
+- [ ] **Ruang `/tmp` cukup** atau path referensi dipindah ke `/data/home/kernel/upstream/`.
+
+---
+
+## COMMIT 1 — `nomount: backport v2.4.0`
+
+**File target (hanya 4 file ini):** `fs/nomount/nomount.c`, `fs/nomount/nomount.h`, `fs/nomount/Kconfig`, `fs/nomount/Makefile`.
+
+Langkah:
+```bash
+cd $KDIR
+SRC=/data/upstream/nomount-upstream/kernel/src
+cp -f $SRC/nomount.c $SRC/nomount.h $SRC/Kconfig $SRC/Makefile fs/nomount/
+git status --short          # harus hanya 4 file fs/nomount/*
+```
+Wajib dicek sesudah salin:
+```bash
+grep -n 'CONFIG_KEYS\|select KEYS' fs/nomount/Kconfig
+grep -n 'NM_HAS_GETATTR_REQUEST_MASK\|NM_HAS_XATTR__GET' fs/nomount/Makefile
+grep -n 'NOMOUNT_BASE_VERSION' fs/nomount/nomount.h     # harus "24"
+```
+
+Verifikasi (tidak boleh ada hook manual):
+```bash
+grep -rn -E 'nomount_|nm_' fs/namei.c fs/stat.c fs/readdir.c fs/open.c   # harus kosong
+grep -n 'nomount' fs/Makefile fs/Kconfig                                # harus tetap ada
+```
+
+Cek `.config` + compile objek:
+```bash
+make O=/data/kout ARCH=arm64 vendor/trinket-perf_defconfig vendor/xiaomi-trinket.config vendor/ginkgo.config ksu.config > /data/tmp/cfg1.log 2>&1
+grep -E '^CONFIG_(NOMOUNT|KEYS|KSU_NEXT|KSU_SUSFS|KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS)=y' /data/kout/.config
+make -j4 O=/data/kout ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld fs/nomount/nomount.o > /data/tmp/nm_build.log 2>&1; echo "exit=$?"
+```
+*Pass criteria:*
+- `/data/kout/.config` memuat `CONFIG_NOMOUNT=y`, `CONFIG_KEYS=y`, `CONFIG_KSU_NEXT=y`, `CONFIG_KSU_SUSFS=y`, `CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y`.
+- `/data/kout/fs/nomount/nomount.o` ada, `exit=0`, tanpa `error:`/`-Werror` di `/data/tmp/nm_build.log`.
+- `grep -c 'warning:' /data/tmp/nm_build.log` dicatat (bukan pemblokir, tapi jangan ada warning baru dari `nomount.c`).
+
+Commit:
+```
+nomount: backport v2.4.0
+```
+
+---
+
+## COMMIT 2 — `susfs: sync 2.4.0 and fix compile-time symbol hide for compiler clones`
+
+**File target (7 file):**
+1. `fs/susfs.c`
+2. `kernel/kallsyms.c`
+3. `scripts/kallsyms.c`
+4. `scripts/link-vmlinux.sh`
+5. `drivers/kernelsu/kernel/Kconfig`
+6. `drivers/sukisu/kernel/Kconfig`
+7. `drivers/xxksu/kernel/Kconfig`
+
+### 2a. `fs/susfs.c` — rename monitor sdcard
+```bash
+grep -n 'struct fsnotify_group \*g;\|g_watch' fs/susfs.c     # baseline: :2433 dan :2435 (6 ref)
+```
+- `static struct fsnotify_group *g;` → `susfs_fsnotify_group`
+- `static struct watch_dir g_watch` → `susfs_watch_dir_data_media_0` (semua 6 referensi, termasuk `watch_one_dir(&g_watch)` di :2579)
+- Hapus `susfs_starts_with` (`fs/susfs.c:52`) — sudah dibuktikan 0 pemanggil internal, 19 pemanggil eksternal ada di `kernel/kallsyms.c` yang ikut dihapus di 2b.
+
+### 2b. `kernel/kallsyms.c` — hapus filter runtime
+Hapus blok `#ifdef CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS ... #else ... #endif` di sekitar `s_show()` (≈ baris 594–651) beserta `extern bool susfs_starts_with(...)`.
+```bash
+grep -n 'susfs_starts_with\|HIDE_KSU_SUSFS_SYMBOLS' kernel/kallsyms.c   # harus kosong
+```
+
+### 2c. `scripts/link-vmlinux.sh` — flag kondisional di `kallsyms()`
+Sisipkan setelah blok `CONFIG_KALLSYMS_ALL`:
+```sh
+if [ -n "${CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS}" ]; then
+    kallsymopt="${kallsymopt} --ksu-susfs-symbol-hide"
+fi
+```
+Verifikasi: `bash -n scripts/link-vmlinux.sh; echo "exit=$?"` → `exit=0`.
+
+### 2d. `scripts/kallsyms.c` — daftar simbol + matching
+- `static int ksu_susfs_symbol_hide;`
+- `static const char * const ksu_susfs_prefixes[] = { ...565 simbol upstream..., ...simbol lokal..., NULL };`
+  Sumber upstream: `awk '/^diff --git a\/scripts\/kallsyms.c/,/^diff --git a\/scripts\/link-vmlinux.sh/' /data/upstream/susfs-upstream/kernel_patches/50_add_susfs_in_gki-android12-5.10.patch`
+- Wajib **masuk**: `susfs_fsnotify_group`, `susfs_watch_dir_data_media_0`.
+- Wajib **keluar**: `susfs_starts_with`, `g_watch`.
+- **JANGAN** salin `__initcall__kmod_kernelsu__355_187_kernelsu_init6` hardcoded — pakai prefix.
+- Matching wajib `exact-or-dot-stem` (ADR-06):
+  ```c
+  size_t len = strlen(*p);
+  if (strncmp(name, *p, len) == 0 && (name[len] == '\0' || name[len] == '.'))
+      return 1;
+  ```
+- Parsing argumen: 4.14 memakai loop `argv` manual (`scripts/kallsyms.c:~772`), **bukan** `getopt_long`. Tambahkan cabang `else if (strcmp(argv[i], "--ksu-susfs-symbol-hide") == 0) ksu_susfs_symbol_hide = 1;`.
+- `usage()` diperbarui.
+
+Uji host (gcc, tanpa kernel):
+```bash
+gcc -O2 -Wall -o /data/tmp/kallsyms_test scripts/kallsyms.c
+printf '%016x T vfs_statx\n%016x t ksu_handle_stat_fake_neighbor\n%016x T do_sys_open\n%016x t ksu_handle_stat_fake_neighbor.llvm.123456\n%016x t susfs_fsnotify_group.llvm.99\n%016x t susfs_watch_dir_data_media_0.isra\n%016x t foo.isra.0\n%016x t foo.constprop.0\n%016x T __initcall__kmod_kernelsu6\n%016x t __initcall_234_253_kernelsu_init6\n' 0 0 0 0 0 0 0 0 0 0 > /data/tmp/map.txt
+/data/tmp/kallsyms_test --ksu-susfs-symbol-hide < /data/tmp/map.txt > /data/tmp/map.S
+```
+*Pass criteria (wajib semua):*
+- tetap ada: `vfs_statx`, `do_sys_open`
+- hilang: semua klon `.llvm.*`, `.isra.*`, `.constprop.*`, `.part.*`, `.cold`, `susfs_*`, `ksu_*`, `__initcall__kmod_kernelsu*`, `__initcall_*_kernelsu_init*`
+- kode keluar 0.
+
+### 2e. Tiga `Kconfig` driver — teks bantuan saja
+`drivers/{kernelsu,sukisu,xxksu}/kernel/Kconfig` baris :135 / :213 / :187 — perbarui teks `help` agar menyebut penghapusan saat compile (`scripts/kallsyms`), bukan filter runtime. Jangan sentuh `.c` fork driver.
+
+### Verifikasi compile Commit 2
+```bash
+make -j4 O=/data/kout ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld \
+  fs/susfs.o kernel/kallsyms.o fs/namei.o fs/stat.o fs/readdir.o \
+  drivers/kernelsu/kernel/kernelsu.o > /data/tmp/c2_build.log 2>&1; echo "exit=$?"
+```
+*Pass criteria:* `exit=0`; tidak ada `error:`; ketujuh file target berubah di `git status`.
+
+Commit:
+```
+susfs: sync 2.4.0 and fix compile-time symbol hide for compiler clones
+```
+
+---
+
+## FULL BUILD RESMI + AUDIT `.tmp_kallsyms2.S`
+
+```bash
+cd $KDIR
+make O=/data/kout ARCH=arm64 vendor/trinket-perf_defconfig vendor/xiaomi-trinket.config vendor/ginkgo.config ksu.config > /data/tmp/cfg3.log 2>&1
+grep -E '^CONFIG_(LTO|THINLTO|LTO_CLANG|CFI_CLANG|SHADOW_CALL_STACK|NOMOUNT|KEYS|KSU_NEXT|KSU_SUSFS|KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS)(=| is not set)' /data/kout/.config
+make -j4 O=/data/kout ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld > /data/tmp/full_build.log 2>&1; echo "exit=$?"
+ls -l /data/kout/vmlinux /data/kout/.tmp_kallsyms2.S /data/kout/System.map
+```
+*Pass criteria:* `exit=0`; `/data/kout/.tmp_kallsyms2.S` dan `/data/kout/vmlinux` ada; `CONFIG_CFI_CLANG` dan `CONFIG_SHADOW_CALL_STACK` **tidak** aktif.
+
+Decode kallsyms (script kecil, simpan di `/data/tmp/decode.py`):
+- Baca `kallsyms_num_syms`, `kallsyms_names`, `kallsyms_token_table` dari `/data/kout/.tmp_kallsyms2.S`.
+- *Pass criteria:* jumlah nama ter-decode **==** `kallsyms_num_syms`; seluruh byte habis (tidak ada offset sisa).
+
+Hitung pola pada hasil decode (`/data/tmp/decoded.txt`):
+```bash
+for p in ksu_ susfs_ kernelsu sukisu xxksu nomount; do echo -n "$p: "; grep -c "^$p" /data/tmp/decoded.txt; done
+grep -cE '\bnm_' /data/tmp/decoded.txt
+grep -E '^__initcall_.*(ksu|kernelsu|susfs|nomount)' /data/tmp/decoded.txt
+```
+*Pass criteria saat ini (sebelum Commit 3):* `ksu_` = 0, `susfs_` = 0, `kernelsu` = 1 (`__initcall_234_253_kernelsu_init6` — angka aktual ikut build), `nomount` = 3, `\bnm_` = 86.
+
+Audit non-prefix (tanpa tebak regex):
+```bash
+for o in /data/kout/drivers/kernelsu/kernel/kernelsu.o /data/kout/fs/susfs.o /data/kout/fs/nomount/nomount.o; do
+  llvm-nm --defined-only "$o" | awk '{print $3}' | sed -E 's/\.[a-z]+($|\.).*$//' | sort -u > "/data/tmp/$(basename $o).stem"
+done
+comm -12 /data/tmp/nomount.o.stem <(sort -u /data/tmp/decoded.txt)
+```
+*Pass criteria:* setiap simbol milik `nomount.o` yang muncul di `/data/tmp/decoded.txt` dicatat eksplisit untuk Commit 3. `System.map` **bukan** alat ukur.
+
+---
+
+## COMMIT 3 — `kallsyms: hide 4.14 initcall names, nomount symbols, and any remaining leaks`
+
+**File target: hanya `scripts/kallsyms.c`** (laporkan dulu bila butuh file lain).
+
+1. Filter initcall dinamis (ADR-08): `__initcall_` + `strstr` untuk `_kernelsu_init`, `_nomount_init`, `_susfs_init`.
+2. Tambah simbol non-prefix hasil audit `.o` (hanya yang terbukti milik KSU/SuSFS).
+3. Tambah `nomount_init`, `nomount_exit`, dan simbol `nm_*` milik `fs/nomount/` **per nama eksplisit**.
+
+Verifikasi (incremental relink + decode):
+```bash
+cd $KDIR && touch scripts/kallsyms.c   # paksa regenerasi tabel kallsyms saat relink
+make -j4 O=/data/kout ARCH=arm64 LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld > /data/tmp/c3_build.log 2>&1; echo "exit=$?"
+# decode ulang /data/kout/.tmp_kallsyms2.S -> /data/tmp/decoded2.txt
+```
+*Pass criteria:* `ksu_`=0, `susfs_`=0, `kernelsu`=0, `sukisu`=0, `xxksu`=0, `nomount`=0, `nm_*` NoMount=0, `__initcall_.*(ksu|kernelsu|susfs|nomount)`=0; `/data/kout/System.map` tetap terbentuk dan jumlah entri tidak anjlok tak wajar.
+
+Commit:
+```
+kallsyms: hide 4.14 initcall names, nomount symbols, and any remaining leaks
+```
+
+---
+
+## Protokol "Sebelum Edit / Setelah Commit"
+
+**Sebelum edit file:**
+1. Baca ulang `decision.md` (§2 ADR) dan `do-not.md`.
+2. `git status` bersih (tidak ada sisa perubahan uncommitted).
+3. `grep` bukti lokal dulu — jangan menebak isi file.
+
+**Setelah edit + verifikasi lulus:**
+1. Update `decision.md` (status milestone + hash) dan `do.md` (centang `[x]` + angka hasil nyata).
+2. `git add` **hanya** file target milestone.
+3. Commit dengan pesan eksak di atas.
+4. `git push origin Experiment` — 1 milestone = 1 commit = 1 push.
+5. Cek `git status` bersih dan `git log -1 --oneline`.
