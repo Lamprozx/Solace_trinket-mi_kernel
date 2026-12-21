@@ -42,7 +42,7 @@ export TMPDIR=/data/tmp
   *Bukti 2026-12-21:* `clang 19.1.7`, `ld.lld 19.1.7`, `llvm-nm`/`llvm-ar`/`llvm-objcopy`/`llvm-strip`/`llvm-readelf` 19.1.7 → exit 0. Konfirmasi: ada `source /data/toolchains/env.sh` (menambah `/usr/lib/llvm-19/bin` ke `PATH`) di setiap shell baru.
 - [x] **Dependensi build:** `bison 3.8.2`, `flex 2.6.4`, `libelf-dev`, `cpio`, `zstd`, `lz4`, `device-tree-compiler 1.7.2`, `rsync`, `ccache`, `kmod`; `sudo apt-get clean` sudah dijalankan.
 - [x] **Identitas git diset:** `user.name = Lamprozx`, `user.email = 190228883+Lamprozx@users.noreply.github.com` (via `gh api users/Lamprozx`). Commit `d35efce6fbe1` di-amend dengan `--reset-author`.
-- [ ] **Auth push siap.** `gh auth status` = login `Lamprozx` (HTTPS), `git ls-remote` OK (READ_OK), tetapi `git push -u origin Experiment` = **HTTP 403 "Permission to Lamprozx/... denied"** → token belum punya `Contents: Read and write`. **Bloker: butuh token baru/refresh scope dari pengguna.**
+- [x] **Auth push siap.** Sesi ini: `git push origin Experiment` → `6fc28c03cbc3..fdc51106606f` , `push_exit=0` (izin token sudah diperbaiki pengguna). `git ls-remote --heads origin` → `Experiment = fdc51106606f`.
 - [x] **Ruang `/tmp` cukup** — upstream dipindah ke `/data/upstream/`, `TMPDIR=/data/tmp`, build `O=/data/kout`. `/tmp` kosong (44 K terpakai).
 
 ---
@@ -176,6 +176,21 @@ Commit:
 ```
 susfs: sync 2.4.0 and fix compile-time symbol hide for compiler clones
 ```
+
+### Hasil nyata Commit 2 (2026-12-21) `[FAKTA DARI OUTPUT]`
+- [x] `git status --short` sebelum commit = **tepat 7 file** target; `git diff --stat` +1029/−64.
+- [x] 2a: `susfs_starts_with` dihapus; `g`/`g_watch` → `susfs_fsnotify_group`/`susfs_watch_dir_data_media_0`. Grep sisa `susfs_starts_with` di `fs/ kernel/ include/ scripts/` = 0; `\bg_watch\b` = 0.
+- [x] 2b: filter runtime + `extern susfs_starts_with` hilang dari `kernel/kallsyms.c` (`kernel/kallsyms.o` exit 0).
+- [x] 2c: `bash -n scripts/link-vmlinux.sh` → exit 0.
+- [x] 2d: array `ksu_susfs_symbols[]` = **966 entri + NULL**; host-test `gcc -O2 -Wall` exit 0:
+  - PRESENT: `vfs_statx`, `ksu_handle_stat_fake_neighbor`, `do_sys_open`, `foo.isra.0`
+  - HIDDEN: `ksu_handle_stat.{llvm.123456,isra.0,constprop.0,part.1,cold}`, `susfs_fsnotify_group.llvm.99`, `susfs_watch_dir_data_media_0.isra.0`, `__initcall__kmod_kernelsu__1_2_init6`
+  - `__initcall_234_253_kernelsu_init6` sengaja **tidak** di daftar (milik Commit 3, filter dinamis).
+  - Catatan: map palsu wajib memuat marker `_stext/_etext/_sinittext/_einittext`, kalau tidak → "No valid symbol."
+- [x] 2e: tiga Kconfig teks bantuan diperbarui ("Remove ksu and susfs symbols during compile time ..."). Tidak ada `.c` fork driver disentuh.
+- [x] Compile: `fs/susfs.o kernel/kallsyms.o fs/namei.o fs/stat.o fs/readdir.o drivers/kernelsu/kernel/` → exit 0, `error:`=0, `warning:`=0. Log `/data/tmp/commit2_build.log`.
+  - Jebakan terpecahkan: target `drivers/kernelsu/kernel/kernelsu.o` → "No rule to make target"; pakai `drivers/kernelsu/kernel/`. Driver butuh `security/selinux/flask.h`; dibuat oleh `make security/selinux/` (bukan `make prepare`).
+- [x] Commit: `589eb9fb5435` (7 file).
 
 ---
 

@@ -143,9 +143,9 @@ Bukti: `CONFIG_KEYS=y` sudah ada di defconfig, tetapi `Kconfig` lokal belum meny
 
 | Tahap | Status | Commit | Hasil uji |
 | :--- | :--- | :--- | :--- |
-| Tahap 0 — Env, clone, upstream, audit | **SELESAI** | `d35efce6fbe1` | toolchain + identitas OK; push **gagal 403** |
-| Commit 1 — `nomount: backport v2.4.0` | **SELESAI (compile bersih)** | `effe010d3290` | `nomount.o` exit 0, 0 error, 0 warning, aarch64 |
-| Commit 2 — `susfs: sync 2.4.0 + compile-time symbol hide` | belum mulai | — | butuh clang + host-gcc untuk `scripts/kallsyms.c` |
+| Tahap 0 — Env, clone, upstream, audit | **SELESAI & TER-PUSH** | `d35efce6fbe1` | toolchain + identitas OK; push `6fc28c0..fdc5110` exit 0 |
+| Commit 1 — `nomount: backport v2.4.0` | **SELESAI & TER-PUSH** | `effe010d3290` | `nomount.o` exit 0, 0 error, 0 warning, aarch64 |
+| Commit 2 — `susfs: sync 2.4.0 + compile-time symbol hide` | **SELESAI (compile bersih + host-test lulus)** | `589eb9fb5435` | 6 objek exit 0, 0 error, 0 warning; host-test hide lulus |
 | Full build resmi + audit `.tmp_kallsyms2.S` | belum mulai | — | butuh clang/lld + ±? GB disk |
 | Commit 3 — `kallsyms: hide initcall/nomount/leaks` | belum mulai | — | butuh full build |
 | Commit dokumen ini | Tahap 4 sesi 2026-12-21 | `d35efce6fbe1` | push tertunda |
@@ -169,7 +169,7 @@ Bukti: `CONFIG_KEYS=y` sudah ada di defconfig, tetapi `Kconfig` lokal belum meny
 
 **[SELESAI] Izin `sudo`.** Pengguna menyetujui pemasangan toolchain. Terpakai ±97 M di `/usr/lib/llvm-19`; `apt-get clean` sudah dijalankan.
 
-**[BLOKER] Push ditolak 403.** `git push -u origin Experiment` → `remote: Permission to Lamprozx/Solace_trinket-mi_kernel.git denied to Lamprozx.` + `fatal: ... error: 403`. `gh api repos/Lamprozx/Solace_trinket-mi_kernel` mengembalikan `permissions.push = true`, jadi repo mengizinkan; yang kurang adalah izin pada token (fine-grained PAT `github_pat_*` tanpa `Contents: Read and write`). `git ls-remote` (baca) berhasil. Butuh token baru / refresh izin dari pengguna.
+**[SELESAI] Push ditolak 403 (sesi lalu).** Izin token sudah diperbaiki pengguna. `git push origin Experiment` pada sesi ini → `6fc28c03cbc3..fdc51106606f  Experiment -> Experiment`, `push_exit=0`. `git ls-remote --heads origin` → `Experiment = fdc51106606f`, `Stable` & `floppy-unity` tetap `6fc28c03cbc3`.
 
 **[ASUMSI / PERLU CEK] Nomount lokal "v23" mungkin sudah dimodifikasi khusus 4.14 oleh pemilik repo.** Belum bisa dibuktikan tanpa compile. `Makefile` lokal juga belum punya deteksi `NM_HAS_GETATTR_REQUEST_MASK` yang ada di upstream — wajib masuk saat backport.
 
@@ -177,7 +177,19 @@ Bukti: `CONFIG_KEYS=y` sudah ada di defconfig, tetapi `Kconfig` lokal belum meny
 
 ## 5. Pointer Sesi Berikutnya
 
-Commit 1 selesai secara lokal (`effe010d3290`). Langkah berikut: (1) selesaikan izin tulis token GitHub lalu push `d35efce6fbe1` + `effe010d3290` ke `Experiment`; (2) mulai **Commit 2** sesuai `do.md` (7 file target), termasuk host-test `scripts/kallsyms.c` dengan `gcc`.
+Commit 1 dan Commit 2 selesai serta ter-push. Langkah berikut: full build resmi ThinLTO di `/data/kout`, lalu audit decode `.tmp_kallsyms2.S` sebelum Commit 3.
+
+### 5.2 Hasil Commit 2 `[FAKTA DARI OUTPUT]`
+- 7 file diubah, persis daftar target: `fs/susfs.c`, `kernel/kallsyms.c`, `scripts/kallsyms.c`, `scripts/link-vmlinux.sh`, `drivers/{kernelsu,sukisu,xxksu}/kernel/Kconfig` (+1029/−64).
+- `fs/susfs.c`: `susfs_starts_with()` dihapus; `g` → `susfs_fsnotify_group`, `g_watch` → `susfs_watch_dir_data_media_0` (semua 9 referensi, termasuk `fsnotify_init_mark()` dan `fsnotify_alloc_group()`).
+- `kernel/kallsyms.c`: blok filter runtime `#ifdef/#ifndef CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS` + `extern susfs_starts_with` dihapus; `s_show()` kembali ke satu `seq_printf`.
+- `scripts/link-vmlinux.sh`: flag kondisional `--ksu-susfs-symbol-hide` ditambahkan di `kallsyms()` (setelah `CONFIG_KALLSYMS_ALL`). `bash -n` → exit 0.
+- `scripts/kallsyms.c`: array `ksu_susfs_symbols[]` berisi **966 entri** + `NULL`; `ksu_susfs_symbol_hide` + parsing `argv` manual 4.14; matching `exact-or-dot-stem` + prefix `__initcall__kmod_kernelsu`. Entri hardcode `__initcall__kmod_kernelsu__355_187_kernelsu_init6` dan `__initcall_234_253_kernelsu_init6` **tidak** dimasukkan.
+- Isi daftar: 563 simbol upstream (564 dikurangi 1 hardcode initcall) + 720 nama lokal (97 dari `susfs.o`, 284 dari `kernelsu.o` ber-prefix KSU, 494 nama `ksu_*` dari `sukisu`/`xxksu`), digabung unik. `susfs_fsnotify_group` dan `susfs_watch_dir_data_media_0` **ada**; `susfs_starts_with`, `g`, `g_watch`, `count`, `_copy_from_user`, `_copy_to_user` **tidak ada**.
+- Host-test (`gcc -O2 -Wall`, map palsu + marker `_stext/_etext/_sinittext/_einittext`): `vfs_statx`, `ksu_handle_stat_fake_neighbor`, `do_sys_open`, `foo.isra.0` **tetap ada**; `ksu_handle_stat.{llvm.123456,isra.0,constprop.0,part.1,cold}`, `susfs_fsnotify_group.llvm.99`, `susfs_watch_dir_data_media_0.isra.0`, `__initcall__kmod_kernelsu__1_2_init6` **hilang**; exit 0.
+- Compile out-of-tree: `fs/susfs.o`, `kernel/kallsyms.o`, `fs/namei.o`, `fs/stat.o`, `fs/readdir.o`, `drivers/kernelsu/kernel/` → exit 0, 0 `error:`, 0 `warning:`. Log `/data/tmp/commit2_build.log`.
+- Catatan operasional: target `drivers/kernelsu/kernel/kernelsu.o` tidak bisa dipanggil langsung; gunakan `drivers/kernelsu/kernel/`. Driver butuh `security/selinux/flask.h` yang dihasilkan saat `make security/selinux/` (bukan `make prepare`).
+- Grep sisa: `susfs_starts_with` di `fs/ kernel/ include/ scripts/` = 0; `\bg_watch\b` di `fs/ kernel/ include/` = 0.
 
 ### 5.1 Hasil Commit 1 `[FAKTA DARI OUTPUT]`
 - Sumber `fs/nomount/*`: `/data/upstream/nomount-upstream/kernel/src/` tag `v2.4.0` (`950d2ca`, 2026-12-17), disalin utuh 4 file.
