@@ -213,3 +213,29 @@ Commit 1 dan Commit 2 selesai serta ter-push. Langkah berikut: full build resmi 
 - `make fs/nomount/nomount.o` (LLVM 19, `O=/data/kout`) → `exit=0`, 0 error, **0 warning**; objek 112120 B, triple `aarch64-unknown-linux-gnu`; 95 simbol defined, 86 di antaranya `nm_*`.
 - `nomount.o` berupa LLVM bitcode karena LTO; codegen penuh terjadi saat link (full build).
 - Commit `effe010d3290` (4 file, +1668/−1030).
+
+### 5.4 Keputusan `SUS_MEMFD`, status packaging AnyKernel3, dan audit `0x60030` `[FAKTA DARI OUTPUT]`
+
+**ADR: `CONFIG_KSU_SUSFS_SUS_MEMFD` DITOLAK, tidak di-backport.** Ikuti upstream `susfs4ksu` v2.4.0. Slot supercall `0x60030` tetap milik `CMD_SUSFS_SET_PRIORITY_UID_FILTER`.
+
+Bukti asal-usul (read-only, tanpa edit):
+- `git merge-base --is-ancestor 89d0cfea8365 Experiment` → YES. Commit `89d0cfea8365` (2026-12-07) "FLOPPY: Remove deprecated custom SUSFS MEMFD feature", 10 file, 121 baris dihapus; pesan commit menyatakan fitur ini **tambahan lokal, tidak pernah diadopsi upstream**, dan penghapusannya membebaskan slot `0x60030` untuk `CMD_SUSFS_SET_PRIORITY_UID_FILTER` (v2.4.0).
+- Kernel HP `8c65533b9f9c` (2026-11-22) **bukan** keturunan `89d0cfea8365` (jarak 13 commit) → itu sebabnya HP masih punya `SUS_MEMFD=y`.
+- Upstream: `git log --all -S "SUS_MEMFD"` hanya 11 commit tahun 2024; `ef9bf416` (2024-07-03) menambah `sus_memfd (experimental)`. Hit `memfd`: tag `1.3.8` = 79, `1.4.2-*` = 0, `origin/master` = 22, `origin/kernel-4.14` (v1.5.5) = 0, worktree v2.4.0 = 0.
+- `SUS_MAP` muncul terpisah setahun kemudian: `8a8a96c9` (2025-10-14) "Added new feature: SUS_MAP". Jadi **bukan rename**; `SUS_MEMFD` dihapus, `SUS_MAP` fitur berbeda.
+- Kconfig `KSU_SUSFS_SUS_MAP` sendiri menyatakan *"It does NOT support hiding anon memory"* → `SUS_MAP` **tidak** menggantikan blokir `memfd_create`.
+- Lokal `Experiment` (`7745b4d97ce6`): `memfd` = 0 hasil di `fs/susfs.c`, `include/linux/susfs.{h,def.h}`, `drivers/kernelsu/kernel/Kconfig`. `out/.config` memuat 12 opsi `KSU_SUSFS_*`, termasuk `SUS_MAP=y` dan `PRIORITY_UID_FILTER=y`.
+- `include/linux/susfs_def.h:38 CMD_SUSFS_SET_PRIORITY_UID_FILTER 0x60030` dan `drivers/kernelsu/kernel/supercall/supercall.c:186` menanganinya. Bila pengguna lama mengirim `0x60030` sebagai `ADD_SUS_MEMFD`, ia akan menabrak handler `SET_PRIORITY_UID_FILTER`. [ASUMSI / PERLU CEK] modul `nextsusfs` di HP belum diperiksa.
+
+**Status packaging (lokal, belum diunggah):**
+- Repo AK3 resmi proyek: `https://github.com/Flopster101/AnyKernel3`, branch `floppy-reborn` (`build/ckbuild.sh:30`, `:70`); clone read-only di `/data/upstream/AnyKernel3` (HEAD `508c835`).
+- `build/ckbuild.sh:267 dtbo_build` dipanggil tanpa syarat, `:268 post_build`; `build/scripts/post.sh` **gagal keluar** bila `$OUT_IMAGE`, `$OUT_DTBO`, atau `$OUT_DTB` tidak ada. Jadi `dtbo.img` + `dtb` **wajib** ikut; zip berisi `Image.gz-dtb` saja akan ditolak alur build resmi. `flash_dtbo` dipanggil di `anykernel.sh:159`.
+- Nama zip resmi: `Floppy_$FK_VER-$CK_TYPE-$CODENAME-$DATE.zip` di `$KDIR/build/`.
+- Artefak: `/data/release/solace-ginkgo-7745b4d97ce6/`
+  - `Solace-ginkgo-Experiment-7745b4d97ce6.zip` — 18.490.485 B, sha256 `65e3d45077c0fe57fff82a81b3f1edfa3c0817a6a0d3284ae5d1a954162468ee`
+  - `System.map.gz` — 1.215.859 B, sha256 `2ead84d2df1f84dce886fa22ab6b3983612313a4c111fff081e78c2dfc1a92c2`
+  - `config-ginkgo-ksu-next` — 164.687 B, sha256 `e183b58839d3b6fa7bdbcc259031d16393e2307574e84e35a367f809b63f0b69`
+  - `sha256sums.txt` — 3 baris, `sha256sum -c` → semua OK
+- Isi zip: 27 entri; `Image.gz-dtb` 15.590.752 B (`1d7ccca5…b16fb9d8`, identik dengan `/data/kout`), `dtbo.img` 342.927 B (dibuat dari `ginkgo-trinket-overlay.dtbo` dengan `mkdtboimg.py … --page_size=4096`), `dtb` 285.934 B (`c13b3737…cc2286a552`, identik dengan `qcom-base/trinket.dtb`), plus `anykernel.sh` (`device.name1=ginkgo`, `do.devicecheck=1`, `do.modules=0`), `META-INF/`, `tools/`. `unzip -t` → no errors.
+- Tidak ada file biner yang masuk Git; hanya `decision.md` + `do.md` yang di-commit.
+- Belum dijalankan di perangkat. Stealth compile-time, boot, dan perilaku `SUS_MAP` **belum terbukti runtime**.

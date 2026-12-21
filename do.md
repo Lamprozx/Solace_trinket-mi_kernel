@@ -277,3 +277,33 @@ kallsyms: hide 4.14 initcall names, nomount symbols, and any remaining leaks
 3. Commit dengan pesan eksak di atas.
 4. `git push origin Experiment` — 1 milestone = 1 commit = 1 push.
 5. Cek `git status` bersih dan `git log -1 --oneline`.
+
+### Hasil keputusan `SUS_MEMFD` + packaging AnyKernel3 (2026-12-21) `[FAKTA DARI OUTPUT]`
+Langkah (semua read-only terhadap source kernel dan `.config`; 0 file source diubah):
+- [x] Inspeksi packaging: `grep -n -i "anykernel|ak3|zip|dtbo|dtb" build/scripts/*.sh build/ckbuild.sh` → `AK3_URL=https://github.com/Flopster101/AnyKernel3` (`ckbuild.sh:70`), `AK3_BRANCH=floppy-reborn` untuk `ginkgo` (`:30`), `AK3_DIR=$WP/AnyKernel3`, `ZIP_PATH=$KDIR/build/Floppy_$FK_VER-$CK_TYPE-$CODENAME-$DATE.zip` (`:216`).
+- [x] `post.sh` menyalin `Image.gz-dtb` + `dtbo.img` + `dtb`, lalu `zip -r9 "$ZIP_PATH" * -x '*.git*' README.md *placeholder`. Gerbang kelulusan: `$OUT_IMAGE`, `$OUT_DTBO`, `$OUT_DTB` wajib ada → `dtbo.img`/`dtb` **wajib** disertakan.
+- [x] `dtbo_build` (`ckbuild.sh:267`) tanpa syarat → `mkdtboimg.py create $OUT_DTBO --custom0=0 --custom1=0 --page_size=4096 $IN_DTBO_GINKGO`.
+- [x] Clone `git clone -q --depth=1 -b floppy-reborn https://github.com/Flopster101/AnyKernel3 /data/upstream/AnyKernel3` → HEAD `508c835`.
+- [x] `python3 scripts/dtc/libfdt/mkdtboimg.py create … --page_size=4096 /data/kout/arch/arm64/boot/dts/xiaomi/ginkgo-trinket-overlay.dtbo` → 342.927 B.
+- [x] Staging `/data/tmp/ak3_stage`: AK3 tanpa `.git`/`README.md`/`*placeholder` + `Image.gz-dtb` + `dtbo.img` + `dtb` (`qcom-base/trinket.dtb`).
+- [x] `zip -r9` → `/data/release/solace-ginkgo-7745b4d97ce6/Solace-ginkgo-Experiment-7745b4d97ce6.zip` (18.490.485 B, 27 entri, `unzip -t` OK).
+- [x] Payload cocok: `Image.gz-dtb` `1d7ccca572ad389a72561a688bd98d4f9a858bcf3fc4d68ad8e16f96b16fb9d8`; `dtb` `c13b37372f6cb4e32b1b4f7b22deba695d34ea7a9ea0d1e27d2cc0cc2286a552`.
+- [x] `gzip -9 -c /data/kout/System.map > System.map.gz` (1.215.859 B); `cp /data/kout/.config config-ginkgo-ksu-next` (164.687 B).
+- [x] `sha256sum … > sha256sums.txt` lalu `sha256sum -c` → ketiga baris OK.
+- [x] Tidak ada `.zip`/`.gz`/`.img`/`.dtb` di `git status`; hanya `decision.md` + `do.md`.
+
+Perintah ulang (bila perlu rakit lagi, tanpa menyentuh repo):
+```bash
+RELDIR=/data/release/solace-ginkgo-<hash>; STAGE=/data/tmp/ak3_stage
+mkdir -p "$RELDIR"; rm -rf "$STAGE"; cp -a /data/upstream/AnyKernel3 "$STAGE"
+rm -rf "$STAGE/.git" "$STAGE/README.md"; find "$STAGE" -name '*placeholder' -delete
+python3 scripts/dtc/libfdt/mkdtboimg.py create "$STAGE/dtbo.img" --custom0=0x0 --custom1=0x0 --page_size=4096 \
+  /data/kout/arch/arm64/boot/dts/xiaomi/ginkgo-trinket-overlay.dtbo
+cp /data/kout/arch/arm64/boot/Image.gz-dtb "$STAGE/"; cp /data/kout/arch/arm64/boot/dts/xiaomi/qcom-base/trinket.dtb "$STAGE/dtb"
+cd "$STAGE" && zip -r9 "$RELDIR/Solace-ginkgo-Experiment-<hash>.zip" * -x '*.git*' README.md '*placeholder'
+cd "$RELDIR" && gzip -9 -c /data/kout/System.map > System.map.gz && cp /data/kout/.config config-ginkgo-ksu-next
+sha256sum *.zip System.map.gz config-ginkgo-ksu-next > sha256sums.txt && sha256sum -c sha256sums.txt && unzip -l *.zip
+```
+*Pass criteria:* `unzip -t` tanpa error, payload identik dengan `/data/kout` (sha256), `sha256sum -c` semua OK, `git status` bersih dari file biner.
+
+Sisa pekerjaan: flash di perangkat (AnyKernel3 + matikan modul `rezygisk` dan `nextsusfs` dulu), lalu verifikasi runtime `SUS_MAP` dan stealth simbol.
