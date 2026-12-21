@@ -146,8 +146,8 @@ Bukti: `CONFIG_KEYS=y` sudah ada di defconfig, tetapi `Kconfig` lokal belum meny
 | Tahap 0 — Env, clone, upstream, audit | **SELESAI & TER-PUSH** | `d35efce6fbe1` | toolchain + identitas OK; push `6fc28c0..fdc5110` exit 0 |
 | Commit 1 — `nomount: backport v2.4.0` | **SELESAI & TER-PUSH** | `effe010d3290` | `nomount.o` exit 0, 0 error, 0 warning, aarch64 |
 | Commit 2 — `susfs: sync 2.4.0 + compile-time symbol hide` | **SELESAI (compile bersih + host-test lulus)** | `589eb9fb5435` | 6 objek exit 0, 0 error, 0 warning; host-test hide lulus |
-| Full build resmi + audit `.tmp_kallsyms2.S` | belum mulai | — | butuh clang/lld + ±? GB disk |
-| Commit 3 — `kallsyms: hide initcall/nomount/leaks` | belum mulai | — | butuh full build |
+| Full build resmi + audit `.tmp_kallsyms2.S` | **SELESAI** | — | `exit=0`; 139463 nama, sisa 0 byte (`/data/tmp/full_build.log`) |
+| Commit 3 — `kallsyms: hide initcall/nomount/leaks` | **SELESAI** | `1560d99a728e` | host-test 28/28; relink `exit=0`, 0 `error:`; 139334 nama |
 | Commit dokumen ini | Tahap 4 sesi 2026-12-21 | `d35efce6fbe1` | push tertunda |
 
 ---
@@ -174,6 +174,19 @@ Bukti: `CONFIG_KEYS=y` sudah ada di defconfig, tetapi `Kconfig` lokal belum meny
 **[ASUMSI / PERLU CEK] Nomount lokal "v23" mungkin sudah dimodifikasi khusus 4.14 oleh pemilik repo.** Belum bisa dibuktikan tanpa compile. `Makefile` lokal juga belum punya deteksi `NM_HAS_GETATTR_REQUEST_MASK` yang ada di upstream — wajib masuk saat backport.
 
 ---
+
+### 5.3 Hasil Commit 3 `[FAKTA DARI OUTPUT]`
+- File diubah: **hanya** `scripts/kallsyms.c` (+141 baris, 0 hapus).
+- Uji keunikan (`/data/tmp/commit3_uniqueness.log`): 37 kandidat KSU, 4 NoMount, dan 86 `nm_*` semuanya `exact=1` di `/data/kout/System.map`, tanpa definisi di luar `drivers/{kernelsu,sukisu,xxksu}/` dan `fs/nomount/`, kecuali `watch_one_dir` (satu-satunya definisi di `fs/susfs.c` = milik SuSFS, aman).
+- Entri yang **sengaja tidak** dimasukkan: `g` (1 huruf, ambigu, 2 kemunculan), `selinux_hide_set._rs` dan `sh_user_path.sh_path` (sudah tercakup dot-stem), `is_exec_adbd.kAdbd` diganti `is_exec_adbd` (unik). 7 nama inti dari `kernelsu.o` (`_copy_from_user`, `_copy_to_user`, `count`, `get_user_arg_ptr`, `__range_ok`, `uaccess_disable_not_uao`, `uaccess_enable_not_uao`) dan 3 nama inti dari `nomount.o` (`__modver_attr`, `___modver_attr`, `__raw_spin_unlock`) tetap terlihat.
+- Daftar akhir: `ksu_susfs_symbols[]` = 966 + **125** = 1091 entri, 0 duplikat, `NULL` terminator tetap ada.
+- Filter initcall dinamis ditambahkan; di `System.map` hanya cocok 2 nama (`__initcall_183_2808_nomount_init5`, `__initcall_234_253_kernelsu_init6`), 0 initcall lain (`__initcall_.*` total 1102). `_susfs_init` 0 kemunculan saat ini (dipersiapkan untuk build lain).
+- Host-test (`gcc -O2 -Wall`, harness `#include` langsung ke `is_ksu_susfs_symbol()`): **28 kasus, 0 gagal, exit 0**. HILANG: 3 initcall palsu, `__initcall__kmod_kernelsu__355_187_kernelsu_init6`, `nm_getattr.llvm.123`, `is_exec_adbd.kAdbd`, `selinux_hide_set._rs`. TETAP: `__initcall_100_50_vfs_caches_init6`, `g`, `path_mount_neighbor`, `nm_fake_other_driver`, `vfs_statx`, `count`, `_copy_from_user`, `__range_ok`.
+- Tabel pola decode (`/data/tmp/decoded.txt`), sebelum 139463 → sesudah 139334: `^ksu_` 0→0, `^susfs_` 0→0, `kernelsu` 1→0, `sukisu` 0→0, `xxksu` 0→0, `nomount` 3→0, `\bnm_` 86→0, `__initcall_.*(ksu|kernelsu|susfs|nomount)` 2→0. Decode ulang: `num_syms 139334 decoded 139334 leftover 0`.
+- Stem audit ulang: `susfs.o` 0 sisa; `kernelsu.o` sisa 8 (7 inti + `g`); `nomount.o` sisa 3 (3 inti).
+- Pengurangan `kallsyms_num_syms` = 129, tepat sama dengan target: 127 hasil daftar (124 nama literal + 3 klon bertitik) + 2 initcall. Selisih nama lain hanya 9 simbol yang berganti akhiran `.llvm.<hash>` saat relink (nama dasar sama, masih ada di hasil decode) — bukan simbol kernel yang hilang.
+- `/data/kout/System.map` **tetap tidak difilter** (140003 entri; `ksu_` 258, `susfs_` 104, `nomount` 3, `nm_getattr` 1, `dummy_key_instantiate` 1, `watch_one_dir` 1) — berguna untuk debug crash.
+- Dua jebakan build yang tercatat: target `drivers/kernelsu/kernel/kernelsu.o` tidak bisa dipanggil langsung (pakai direktori `drivers/kernelsu/kernel/`), dan driver butuh `security/selinux/flask.h` yang dibuat oleh `make security/selinux/` (bukan `make prepare`).
 
 ## 5. Pointer Sesi Berikutnya
 

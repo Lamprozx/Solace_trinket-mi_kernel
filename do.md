@@ -249,6 +249,19 @@ Commit:
 kallsyms: hide 4.14 initcall names, nomount symbols, and any remaining leaks
 ```
 
+### Hasil nyata Commit 3 (2026-12-21) `[FAKTA DARI OUTPUT]`
+- [x] Uji keunikan ke `/data/tmp/commit3_uniqueness.log`: 37 KSU + 4 NoMount + 86 `nm_*` → semua `exact=1` di `/data/kout/System.map`, 0 definisi di luar `drivers/*ksu/` dan `fs/nomount/`. Pengecualian: `watch_one_dir` hanya ada di `fs/susfs.c` (milik SuSFS, aman); `selinux_hide_set._rs` + `sh_user_path.sh_path` dipangkas (tercakup stem); `is_exec_adbd.kAdbd` → `is_exec_adbd`.
+- [x] Filter initcall di `System.map` hanya cocok 2 nama target; 0 initcall lain tersenggol (total `__initcall_` = 1102).
+- [x] `scripts/kallsyms.c` +141 baris. `ksu_susfs_symbols[]` = 1091 entri, unik semua (`sort -u` = 1091), tanpa `g`/`count`/`_copy_from_user`/`_copy_to_user`/`__range_ok`/`uaccess_*`.
+- [x] Host-test harness (`#define main` + `#include scripts/kallsyms.c`) → `cases=28 failures=0`, exit 0. Log `/data/tmp/c3_unit.out`.
+- [x] Timestamp sebelum: `vmlinux` 09:46:58, `.tmp_kallsyms2.S` 09:46:57, `Image.gz-dtb` 09:47:02. Sesudah relink: 10:24:34 / 10:24:33 / 10:24:38 → berubah.
+- [x] Relink incremental `make -j4 ... LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld` → `make_exit=0`, `error:` = 0. Log `/data/tmp/commit3_relink.log`.
+- [x] Decode: `num_syms 139334 decoded 139334 leftover 0`.
+- [x] Tabel: `^ksu_` 0→0, `^susfs_` 0→0, `kernelsu` 1→0, `sukisu` 0→0, `xxksu` 0→0, `nomount` 3→0, `\bnm_` 86→0, `__initcall_.*(ksu|kernelsu|susfs|nomount)` 2→0.
+- [x] Selisih 129 = 127 (daftar) + 2 (initcall). 9 nama lain hanya ganti akhiran `.llvm.<hash>` (nama dasar tetap ada). Sisa stem: `kernelsu.o` 8 (7 inti + `g`), `nomount.o` 3 inti, `susfs.o` 0.
+- [x] `System.map` tetap 140003 entri dengan simbol KSU/SuSFS/NoMount utuh.
+- [x] Commit `1560d99a728e`.
+
 ---
 
 ## Protokol "Sebelum Edit / Setelah Commit"
