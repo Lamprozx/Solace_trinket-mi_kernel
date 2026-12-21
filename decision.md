@@ -239,3 +239,14 @@ Bukti asal-usul (read-only, tanpa edit):
 - Isi zip: 27 entri; `Image.gz-dtb` 15.590.752 B (`1d7ccca5…b16fb9d8`, identik dengan `/data/kout`), `dtbo.img` 342.927 B (dibuat dari `ginkgo-trinket-overlay.dtbo` dengan `mkdtboimg.py … --page_size=4096`), `dtb` 285.934 B (`c13b3737…cc2286a552`, identik dengan `qcom-base/trinket.dtb`), plus `anykernel.sh` (`device.name1=ginkgo`, `do.devicecheck=1`, `do.modules=0`), `META-INF/`, `tools/`. `unzip -t` → no errors.
 - Tidak ada file biner yang masuk Git; hanya `decision.md` + `do.md` yang di-commit.
 - Belum dijalankan di perangkat. Stealth compile-time, boot, dan perilaku `SUS_MAP` **belum terbukti runtime**.
+
+### 5.5 GitHub prerelease `exp-7745b4d97ce6` `[FAKTA DARI OUTPUT]`
+
+- URL: `https://github.com/Lamprozx/Solace_trinket-mi_kernel/releases/tag/exp-7745b4d97ce6`
+- Tag: `exp-7745b4d97ce6` → target commit `7745b4d97ce6990718d5e32b1e7ec168be594402` (branch `Experiment`, commit yang menghasilkan `Image.gz-dtb`).
+- Judul: `Solace ginkgo Experiment (7745b4d97ce6)`; `isPrerelease: true`, `isDraft: false`, dipublikasikan `2026-12-21T12:32:06Z`.
+- Aset terunggah (4, ukuran cocok dengan `/data/release/solace-ginkgo-7745b4d97ce6/`): `Solace-ginkgo-Experiment-7745b4d97ce6.zip` 18.490.485 B, `System.map.gz` 1.215.859 B, `config-ginkgo-ksu-next` 164.687 B, `sha256sums.txt` 277 B.
+- Prasyarat lulus: `gh auth status` → login `Lamprozx` (HTTPS); `sha256sum -c sha256sums.txt` → 3/3 OK sebelum unggah.
+- Sumber isi release notes: `/data/tmp/release_notes_exp-7745b4d97ce6.md` (di luar repo). Compiler terbukti dari `out/include/generated/compile.h`: `Debian Clang version 19.1.7 (3+b1)`, UTS `4.14.357-Floppy-g6ae7c1804c87-dirty`.
+- Tidak ada token/kredensial di teks rilis. `Stable` dan `floppy-unity` tetap `6fc28c03cbc3`.
+- Belum ada unduhan/instalasi dari rilis ini; perilaku runtime **belum terbukti**.

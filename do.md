@@ -307,3 +307,26 @@ sha256sum *.zip System.map.gz config-ginkgo-ksu-next > sha256sums.txt && sha256s
 *Pass criteria:* `unzip -t` tanpa error, payload identik dengan `/data/kout` (sha256), `sha256sum -c` semua OK, `git status` bersih dari file biner.
 
 Sisa pekerjaan: flash di perangkat (AnyKernel3 + matikan modul `rezygisk` dan `nextsusfs` dulu), lalu verifikasi runtime `SUS_MAP` dan stealth simbol.
+
+### Hasil GitHub prerelease `exp-7745b4d97ce6` (2026-12-21) `[FAKTA DARI OUTPUT]`
+- [x] `gh auth status` → `Logged in to github.com account Lamprozx`, protocol HTTPS, active.
+- [x] `cd /data/release/solace-ginkgo-7745b4d97ce6 && sha256sum -c sha256sums.txt` → ketiga file `OK`, exit 0.
+- [x] Cek compiler dari `out/include/generated/compile.h` → `Debian Clang version 19.1.7 (3+b1)` (bukan asumsi).
+- [x] Release notes ditulis ke `/data/tmp/release_notes_exp-7745b4d97ce6.md` (di luar repo, tanpa kredensial).
+- [x] `gh release create exp-7745b4d97ce6 --target 7745b4d97ce6990718d5e32b1e7ec168be594402 --title "Solace ginkgo Experiment (7745b4d97ce6)" --prerelease --notes-file … <4 aset>` → exit 0.
+- [x] `gh release view exp-7745b4d97ce6 --json …` → `isPrerelease:true`, `isDraft:false`, `tagName:exp-7745b4d97ce6`, `targetCommitish:7745b4d97ce6…`, 4 aset dengan ukuran sama seperti folder rilis.
+- [x] `git status` hanya `decision.md` + `do.md`; tidak ada file rilis/biner masuk Git.
+- [x] Commit `docs: record GitHub prerelease exp-7745b4d97ce6`, push ke `Experiment`.
+
+Perintah ulang (bila perlu rilis baru; ganti hash):
+```bash
+cd /data/release/solace-ginkgo-<hash> && sha256sum -c sha256sums.txt && gh auth status
+gh release create exp-<hash> --target <full-commit> \
+  --title "Solace ginkgo Experiment (<hash>)" --prerelease \
+  --notes-file /data/tmp/release_notes_exp-<hash>.md \
+  Solace-ginkgo-Experiment-<hash>.zip System.map.gz config-ginkgo-ksu-next sha256sums.txt
+gh release view exp-<hash> --json url,tagName,isPrerelease,assets
+```
+*Pass criteria:* `isPrerelease=true`, 4 aset tampil, tag menunjuk commit `Experiment` yang benar, `sha256sum -c` OK.
+
+Catatan: jangan mengubah isi `/data/release/…/` setelah rilis; bila ada build baru, buat folder + tag baru.
